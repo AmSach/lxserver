@@ -911,7 +911,7 @@ export const setCacheLocation = (location: string) => {
 
 export const getCacheLocation = () => currentCacheLocation
 
-export const checkCache = (songInfo: any, username?: string, isLyricCheck: boolean = false) => {
+export const checkCache = (songInfo: any, username?: string, isLyricCheck: boolean = false, skipFolders?: string[]) => {
     try {
         const id = normalizeSongId(songInfo)
         const quality = songInfo.quality || 'unknown'
@@ -920,7 +920,9 @@ export const checkCache = (songInfo: any, username?: string, isLyricCheck: boole
         // 1. Search by exact ID and Quality (Primary Check)
         // exactQuality=true 时：精确匹配，不允许 fallback 到不同音质
         const useExact = !!songInfo.exactQuality
-        const folderTypes: Array<'cache' | 'music'> = ['cache', 'music']
+        const folderTypes: Array<'cache' | 'music'> = (skipFolders && skipFolders.length > 0)
+            ? skipFolders as Array<'cache' | 'music'>
+            : ['cache', 'music']
         for (const folder of folderTypes) {
             const cached = indexManager.get(normalizedUsername, id, folder, quality, useExact)
             if (cached) {
@@ -948,10 +950,10 @@ export const checkCache = (songInfo: any, username?: string, isLyricCheck: boole
         }
 
         // 2. Search for Naming Collisions (Same Name + Singer + Quality, but different ID)
-        const allItems = [
-            ...indexManager.getAll(normalizedUsername, 'cache'),
-            ...indexManager.getAll(normalizedUsername, 'music')
-        ]
+        const foldersToCheck: Array<'cache' | 'music'> = (skipFolders && skipFolders.length > 0)
+            ? skipFolders as Array<'cache' | 'music'>
+            : ['cache', 'music']
+        const allItems = foldersToCheck.flatMap(folder => indexManager.getAll(normalizedUsername, folder))
 
         const collision = allItems.find(item =>
             item.id !== id && // 排除当前正在查询的 ID 本身
@@ -976,8 +978,10 @@ export const checkCache = (songInfo: any, username?: string, isLyricCheck: boole
 
         // 3. Fallback for non-exact (only if requested)
         if (!songInfo.exactQuality && !isLyricCheck) {
-            const folderTypes: Array<'cache' | 'music'> = ['cache', 'music']
-            for (const folder of folderTypes) {
+            const fallbackFolders: Array<'cache' | 'music'> = (skipFolders && skipFolders.length > 0)
+                ? skipFolders as Array<'cache' | 'music'>
+                : ['cache', 'music']
+            for (const folder of fallbackFolders) {
                 const cachedAny = indexManager.get(normalizedUsername, id, folder)
                 if (cachedAny) {
                     const dir = getCacheDir(normalizedUsername, folder === 'music')
@@ -1166,7 +1170,11 @@ export const downloadAndCache = async (songInfo: any, url: string, quality?: str
     const tempPath = path.join(dir, baseName + '.tmp')
     const songKey = normalizeSongId(songInfo) + '_' + (quality || 'unknown')
 
-    const result = checkCache({ ...songInfo, quality, exactQuality: true }, username, false)
+    // When in "only download" mode, skip checking cache folder entirely.
+    // This prevents songs that were previously cached from being "found" in the cache
+    // and skipped, even though the user wants them downloaded to the music folder.
+    const skipFolders = isOnlyDownload ? ['cache'] : undefined
+    const result = checkCache({ ...songInfo, quality, exactQuality: true }, username, false, skipFolders)
     if (result.exists && !result.isCollision) {
         console.log(`[FileCache] Song already exists, skipping download: ${result.filename}`)
         // 通知前端轮询：文件已存在，视为立即完成
